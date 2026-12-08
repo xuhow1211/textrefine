@@ -15,26 +15,39 @@ public sealed class FocusRestorer
     /// <remarks>
     /// 限制：剪貼簿寫入與鍵盤模擬都需要 STA 執行緒，且 await 須在 WPF Dispatcher
     /// 上續行（ConfigureAwait(true)），因此不能從背景執行緒呼叫。此方法會短暫占用
-    /// 剪貼簿（寫入新文字），不負責另外還原原剪貼簿內容。
+    /// 剪貼簿（寫入新文字），原剪貼簿內容由呼叫端延遲後還原。
     /// </remarks>
     /// <param name="targetWindow">擷取時記下的原前景視窗控制代碼。</param>
     /// <param name="newText">要貼回的新文字。</param>
-    /// <returns>非同步工作；完成時表示貼上鍵已送出。</returns>
-    public async Task ReplaceSelectionAsync(IntPtr targetWindow, string newText)
+    /// <returns>是否成功送出貼上鍵（目標視窗仍存在且成功切回前景）。</returns>
+    public async Task<bool> ReplaceSelectionAsync(IntPtr targetWindow, string newText)
     {
+        // 目標視窗已關閉或失效時不貼上，避免結果被貼到意外的視窗。
+        if (!NativeMethods.IsWindow(targetWindow))
+        {
+            return false;
+        }
+
         if (!string.IsNullOrEmpty(newText))
         {
             Clipboard.SetText(newText);
         }
 
-        BringToFront(targetWindow);
+        // 切不回前景時同樣不送出貼上鍵；呼叫端據此提示使用者改用複製。
+        if (!BringToFront(targetWindow))
+        {
+            return false;
+        }
+
         await Task.Delay(PasteDelay).ConfigureAwait(true);
         NativeMethods.SendKeyCombination(NativeMethods.VkControl, NativeMethods.VkV);
+        return true;
     }
 
     /// <summary>把指定視窗切回前景（必要時還原最小化視窗，並以 AttachThreadInput 輔助切換）。</summary>
     /// <param name="targetWindow">目標視窗控制代碼。</param>
-    private static void BringToFront(IntPtr targetWindow)
+    /// <returns>SetForegroundWindow 是否成功。</returns>
+    private static bool BringToFront(IntPtr targetWindow)
     {
         if (NativeMethods.IsIconic(targetWindow))
         {
@@ -46,7 +59,7 @@ public sealed class FocusRestorer
         var attached = currentThreadId != targetThreadId && NativeMethods.AttachThreadInput(currentThreadId, targetThreadId, true);
         try
         {
-            NativeMethods.SetForegroundWindow(targetWindow);
+            return NativeMethods.SetForegroundWindow(targetWindow);
         }
         finally
         {
@@ -71,6 +84,10 @@ public sealed class FocusRestorer
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         public static extern bool IsIconic(IntPtr hWnd);

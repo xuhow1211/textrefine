@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 
 using TextRefine.App.Capture;
@@ -51,6 +50,7 @@ public partial class App : System.Windows.Application
         _tray = new TrayIconService();
         _tray.OpenSettings += OnOpenSettings;
         _tray.ExitRequested += OnExitRequested;
+        _tray.HotkeyStatusProvider = DescribeHotkeyStatus;
         _tray.ShowBubble("TextRefine 已啟動");
     }
 
@@ -93,6 +93,22 @@ public partial class App : System.Windows.Application
     /// <summary>結束程式：停止 WPF 訊息迴圈（OnExit 會清理系統匣與熱鍵）。</summary>
     private void OnExitRequested() => Shutdown();
 
+    /// <summary>組出三個模式目前熱鍵註冊狀態的說明文字（供系統匣「測試熱鍵」顯示）。</summary>
+    /// <returns>顯示用文字。</returns>
+    private string DescribeHotkeyStatus()
+    {
+        var manager = _hotkeyManager;
+        if (manager is null)
+        {
+            return "熱鍵尚未初始化。";
+        }
+
+        return string.Join(
+            "\n",
+            new[] { ConversionMode.ToEnglish, ConversionMode.ToChinese, ConversionMode.Polish }.Select(
+                mode => $"{ResultWindow.GetModeTitle(mode)}：{manager.TryGetRegisteredHotkey(mode) ?? "未註冊"}"));
+    }
+
     /// <summary>熱鍵觸發：擷取選取文字、呼叫 Anthropic API、以彈窗顯示結果。</summary>
     /// <param name="mode">轉換模式。</param>
     private async void OnHotkeyPressed(ConversionMode mode)
@@ -134,6 +150,11 @@ public partial class App : System.Windows.Application
             using var client = new AnthropicClient(_settings);
             var result = await client.ConvertAsync(request);
             window.ShowResult(result);
+        }
+        catch (Exception ex)
+        {
+            // async void 的例外會直接讓常駐程式閃退，任何逃逸例外一律轉為提示。
+            MessageBox.Show($"轉換流程失敗：{ex.Message}", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {

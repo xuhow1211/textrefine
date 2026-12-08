@@ -41,7 +41,7 @@ public partial class SettingsWindow : Window
         AutoStartBox.IsChecked = AutoStartManager.IsEnabled();
     }
 
-    /// <summary>驗證並儲存設定：熱鍵須可解析、逾時須為正整數。</summary>
+    /// <summary>驗證並儲存設定：熱鍵須可解析且互不重複、模型不可空白、逾時須為正整數。</summary>
     /// <param name="sender">事件來源。</param>
     /// <param name="e">事件參數。</param>
     private void OnSaveClick(object sender, RoutedEventArgs e)
@@ -52,6 +52,19 @@ public partial class SettingsWindow : Window
         if (toEnglish is null || toChinese is null || polish is null)
         {
             MessageBox.Show(this, "熱鍵格式無效，範例：Ctrl+Alt+1", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        // 以解析結果（修飾鍵與虛擬鍵碼）比較，避免 "Ctrl+Alt+1" 與 "Control+Alt+1" 這類同義寫法繞過重複檢查。
+        if (toEnglish == toChinese || toEnglish == polish || toChinese == polish)
+        {
+            MessageBox.Show(this, "三組熱鍵不可重複，請更換後再儲存。", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(ModelBox.Text))
+        {
+            MessageBox.Show(this, "模型名稱不可空白。", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

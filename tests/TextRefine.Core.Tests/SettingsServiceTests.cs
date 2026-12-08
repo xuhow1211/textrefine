@@ -51,6 +51,29 @@ public sealed class SettingsServiceTests
         }
     }
 
+    /// <summary>設定檔存在但缺部分欄位時，缺的欄位用預設值，其餘用檔案值。</summary>
+    [Fact]
+    public void Load_缺部分欄位用預設值()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var filePath = Path.Combine(directory, "settings.json");
+            File.WriteAllText(filePath, """{ "model": "claude-opus-4-7" }""");
+            var service = new SettingsService(filePath);
+
+            var config = service.Load();
+
+            Assert.Equal("claude-opus-4-7", config.Model);
+            Assert.Equal(new HotkeySettings(), config.Hotkeys);
+            Assert.Equal(30, config.TimeoutSeconds);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>設定檔內容損壞（非 JSON 或結構錯誤）時，Load 回傳預設值且不丟例外。</summary>
     [Fact]
     public void Load_檔案損壞回傳預設值()

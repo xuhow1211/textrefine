@@ -17,6 +17,7 @@ public sealed class HotkeyManager : IDisposable
     private static readonly IntPtr HwndMessage = new(-3);
 
     private readonly Dictionary<int, ConversionMode> _modeById = new();
+    private readonly Dictionary<ConversionMode, string> _registeredKeys = new();
     private readonly HwndSource _source;
 
     /// <summary>熱鍵被按下時觸發，附帶對應的轉換模式。</summary>
@@ -37,21 +38,62 @@ public sealed class HotkeyManager : IDisposable
         _source.AddHook(WndProc);
     }
 
-    /// <summary>依設定重新註冊三組熱鍵；先解除既有註冊再註冊新鍵。</summary>
+    /// <summary>查詢模式目前成功註冊的熱鍵字串（供系統匣「測試熱鍵」顯示）；未註冊時為 null。</summary>
+    /// <param name="mode">轉換模式。</param>
+    /// <returns>已註冊的熱鍵字串；未註冊為 null。</returns>
+    public string? TryGetRegisteredHotkey(ConversionMode mode)
+        => _registeredKeys.TryGetValue(mode, out var hotkeyText) ? hotkeyText : null;
+
+    /// <summary>依設定重新註冊三組熱鍵；先解除既有註冊再註冊新鍵，新鍵失敗時以設定前的舊鍵回滾，避免原本可用的熱鍵因此失效。</summary>
     /// <param name="config">應用設定（提供三組熱鍵字串）。</param>
-    /// <returns>註冊失敗（衝突或字串無法解析）的模式清單。</returns>
+    /// <returns>註冊失敗（衝突或字串無法解析，含回滾後仍失敗）的模式清單。</returns>
     public IReadOnlyList<ConversionMode> ReRegister(AppConfig config)
     {
+        // 快照設定前已成功註冊的（模式 -> 熱鍵字串），供新註冊失敗時回滾。
+        var previousKeys = _registeredKeys.ToDictionary(entry => entry.Key, entry => entry.Value);
+
         UnregisterAll();
 
         var failed = new List<ConversionMode>();
-        RegisterMode(ConversionMode.ToEnglish, config.Hotkeys.ToEnglish, 1, failed);
-        RegisterMode(ConversionMode.ToChinese, config.Hotkeys.ToChinese, 2, failed);
-        RegisterMode(ConversionMode.Polish, config.Hotkeys.Polish, 3, failed);
+        RegisterMode(ConversionMode.ToEnglish, config.Hotkeys.ToEnglish, IdOf(ConversionMode.ToEnglish), failed);
+        RegisterMode(ConversionMode.ToChinese, config.Hotkeys.ToChinese, IdOf(ConversionMode.ToChinese), failed);
+        RegisterMode(ConversionMode.Polish, config.Hotkeys.Polish, IdOf(ConversionMode.Polish), failed);
+
+        if (failed.Count > 0)
+        {
+            // 回滾：對設定前成功註冊過、這次失敗的模式，以舊鍵重新註冊。
+            for (var index = failed.Count - 1; index >= 0; index--)
+            {
+                var mode = failed[index];
+                if (!previousKeys.TryGetValue(mode, out var previousText))
+                {
+                    continue;
+                }
+
+                var rollbackFailed = new List<ConversionMode>();
+                RegisterMode(mode, previousText, IdOf(mode), rollbackFailed);
+                if (rollbackFailed.Count == 0)
+                {
+                    failed.RemoveAt(index);
+                }
+            }
+        }
+
         return failed;
     }
 
-    /// <summary>註冊單一模式的熱鍵，失敗時記錄到失敗清單。</summary>
+    /// <summary>依模式取得 RegisterHotKey 用的識別碼。</summary>
+    /// <param name="mode">轉換模式。</param>
+    /// <returns>識別碼。</returns>
+    private static int IdOf(ConversionMode mode) => mode switch
+    {
+        ConversionMode.ToEnglish => 1,
+        ConversionMode.ToChinese => 2,
+        ConversionMode.Polish => 3,
+        _ => 4,
+    };
+
+    /// <summary>註冊單一模式的熱鍵，失敗時記錄到失敗清單，成功時記錄目前生效的熱鍵字串。</summary>
     /// <param name="mode">轉換模式。</param>
     /// <param name="hotkeyText">熱鍵字串。</param>
     /// <param name="id">RegisterHotKey 用的識別碼。</param>
@@ -59,6 +101,7 @@ public sealed class HotkeyManager : IDisposable
     private void RegisterMode(ConversionMode mode, string hotkeyText, int id, List<ConversionMode> failed)
     {
         _modeById.Remove(id);
+        _registeredKeys.Remove(mode);
         var binding = HotkeyParser.Parse(hotkeyText);
         if (binding is null)
         {
@@ -72,6 +115,7 @@ public sealed class HotkeyManager : IDisposable
         if (NativeMethods.RegisterHotKey(hwnd, id, modifiers, binding.VirtualKey))
         {
             _modeById[id] = mode;
+            _registeredKeys[mode] = hotkeyText;
         }
         else
         {
@@ -89,6 +133,7 @@ public sealed class HotkeyManager : IDisposable
         }
 
         _modeById.Clear();
+        _registeredKeys.Clear();
     }
 
     /// <summary>將平台無關的修飾鍵旗標映射為 RegisterHotKey 的 fsModifiers 值。</summary>

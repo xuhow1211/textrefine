@@ -2,6 +2,9 @@ using System.Runtime.InteropServices;
 using System.Windows;
 
 using Clipboard = System.Windows.Clipboard;
+using DataFormats = System.Windows.DataFormats;
+using DataObject = System.Windows.DataObject;
+using IDataObject = System.Windows.IDataObject;
 
 namespace TextRefine.App.Capture;
 
@@ -14,11 +17,8 @@ public sealed class CaptureService
     /// <summary>每次輪詢剪貼簿的間隔。</summary>
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(25);
 
-    /// <summary>擷取前是否備份到文字內容（無文字格式時為 false）。</summary>
-    private bool _hadBackupText;
-
-    /// <summary>擷取前備份的剪貼簿文字內容。</summary>
-    private string _backupText = string.Empty;
+    /// <summary>擷取前備份的剪貼簿完整資料物件（含文字與非文字格式）；備份取得失敗時為 null。</summary>
+    private System.Windows.IDataObject? _backupData;
 
     /// <summary>取得擷取時的前景視窗控制代碼（供 FocusRestorer 切回）。</summary>
     public IntPtr ForegroundWindow { get; private set; }
@@ -30,7 +30,7 @@ public sealed class CaptureService
     {
         ForegroundWindow = NativeMethods.GetWindow();
 
-        BackupClipboardText();
+        BackupClipboardData();
 
         NativeMethods.ClipboardClear();
         SendCopyShortcut();
@@ -52,25 +52,55 @@ public sealed class CaptureService
         return null;
     }
 
-    /// <summary>還原擷取前備份的剪貼簿文字內容。必須在 STA 執行緒呼叫。</summary>
+    /// <summary>還原擷取前備份的剪貼簿內容（含文字與非文字格式）。必須在 STA 執行緒呼叫。</summary>
     public void RestoreClipboard()
     {
-        if (_hadBackupText)
+        if (_backupData is not null)
         {
-            Clipboard.SetText(_backupText);
+            Clipboard.SetDataObject(_backupData, true);
+            return;
         }
-        else
+
+        Clipboard.Clear();
+    }
+
+    /// <summary>
+    /// 備份目前剪貼簿的整份內容：以 DataObject 複製常用格式（文字、檔案清單、圖片）成記憶體快照，
+    /// 避免之後擷取或剪貼簿變動使原資料失效。剪貼簿被其他程序占用而取不到時記為無備份。
+    /// </summary>
+    private void BackupClipboardData()
+    {
+        try
         {
-            Clipboard.Clear();
+            var source = Clipboard.GetDataObject();
+            if (source is null)
+            {
+                _backupData = null;
+                return;
+            }
+
+            var backup = new DataObject();
+            CopyFormat(source, backup, DataFormats.UnicodeText);
+            CopyFormat(source, backup, DataFormats.FileDrop);
+            CopyFormat(source, backup, DataFormats.Bitmap);
+            _backupData = backup;
+        }
+        catch (COMException)
+        {
+            _backupData = null;
         }
     }
 
-    /// <summary>備份目前剪貼簿的文字內容（只處理文字格式；無文字格式記為空）。</summary>
-    private void BackupClipboardText()
+    /// <summary>來源資料物件有指定格式時，複製其資料到備份物件。</summary>
+    /// <param name="source">擷取前剪貼簿的資料物件。</param>
+    /// <param name="backup">要寫入的備份物件。</param>
+    /// <param name="format">要複製的剪貼簿格式。</param>
+    private static void CopyFormat(IDataObject source, DataObject backup, string format)
     {
-        var text = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
-        _hadBackupText = !string.IsNullOrEmpty(text);
-        _backupText = text;
+        if (source.GetDataPresent(format))
+        {
+            backup.SetData(format, source.GetData(format));
+        }
     }
 
     /// <summary>以 SendInput 模擬 Ctrl+C（依據目前的鍵盤佈局，Ctrl+C 觸發複製）。</summary>

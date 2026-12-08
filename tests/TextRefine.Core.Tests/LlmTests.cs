@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 
 using TextRefine.App.Services;
 using TextRefine.Core.Conversion;
@@ -54,6 +55,13 @@ public sealed class AnthropicMessagesTests
         var text = AnthropicMessages.ParseResponse("{}");
 
         Assert.Equal(string.Empty, text);
+    }
+
+    /// <summary>回應為非 JSON（如 HTML 錯誤頁）時丟 JsonException，由 AnthropicClient 的 catch 承接為「回應格式錯誤」。</summary>
+    [Fact]
+    public void ParseResponse_非JSON輸入丟JsonException()
+    {
+        Assert.Throws<JsonException>(() => AnthropicMessages.ParseResponse("<html>Internal Server Error</html>"));
     }
 
     /// <summary>HTTP 錯誤狀態碼映射為可理解的訊息。</summary>

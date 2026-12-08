@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 
@@ -7,12 +8,16 @@ using TextRefine.Core.Conversion;
 using TextRefine.Core.Models;
 
 using Clipboard = System.Windows.Clipboard;
+using MessageBox = System.Windows.MessageBox;
 
 namespace TextRefine.App.Ui;
 
 /// <summary>結果彈窗：顯示原文與轉換結果，提供複製、替換原處、關閉三個動作。</summary>
 public partial class ResultWindow : Window
 {
+    /// <summary>複製／替換動作後、還原使用者原剪貼簿前的延遲（讓貼上的程式先讀到內容）。</summary>
+    private static readonly TimeSpan RestoreDelay = TimeSpan.FromMilliseconds(200);
+
     private readonly CaptureService _capture;
     private readonly FocusRestorer _focusRestorer;
     private readonly IntPtr _sourceWindow;
@@ -56,15 +61,32 @@ public partial class ResultWindow : Window
     /// <summary>把視窗定位到滑鼠游標附近，並避免超出螢幕工作區。須在 Show 之前呼叫。</summary>
     public void PositionNearCursor()
     {
+        // 座標系說明：WinForms 的 Cursor.Position 與 Screen 工作區以「像素」為單位，
+        // 而 WPF 的 Left/Top/Width/Height 以 DIP 為單位。先全部以像素計算視窗在該螢幕的放置矩形，
+        // 最後除回 DPI 比例換成 DIP 指定 Left/Top。
+        // DPI 比例取主螢幕的系統 DPI（Graphics.FromHwnd(IntPtr.Zero) 即主螢幕 DC），
+        // 多螢幕不同 DPI 時為近似值。
         var cursor = System.Windows.Forms.Cursor.Position;
-        var workArea = SystemParameters.WorkArea;
-        var width = ActualWidth > 0 ? ActualWidth : Width;
-        var height = ActualHeight > 0 ? ActualHeight : Height;
+        var workArea = System.Windows.Forms.Screen.FromPoint(cursor).WorkingArea;
 
-        var left = cursor.X + 16 - width / 2;
-        var top = cursor.Y + 16 - height / 2;
-        Left = Math.Max(workArea.Left, Math.Min(left, workArea.Right - width));
-        Top = Math.Max(workArea.Top, Math.Min(top, workArea.Bottom - height));
+        double dpi;
+        using (var graphics = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+        {
+            dpi = graphics.DpiX;
+        }
+
+        var scale = dpi / 96.0;
+
+        var widthPx = Width * scale;
+        var heightPx = Height * scale;
+
+        var leftPx = cursor.X + 16 - widthPx / 2;
+        var topPx = cursor.Y + 16 - heightPx / 2;
+        leftPx = Math.Max(workArea.Left, Math.Min(leftPx, workArea.Right - widthPx));
+        topPx = Math.Max(workArea.Top, Math.Min(topPx, workArea.Bottom - heightPx));
+
+        Left = leftPx / scale;
+        Top = topPx / scale;
     }
 
     /// <summary>顯示轉換結果；成功時啟用複製與替換，失敗時狀態列顯示錯誤。須在 UI 執行緒呼叫。</summary>
@@ -84,7 +106,7 @@ public partial class ResultWindow : Window
         }
     }
 
-    /// <summary>複製結果到剪貼簿後關閉視窗。</summary>
+    /// <summary>複製結果到剪貼簿後關閉視窗，隨後延遲還原使用者原剪貼簿。</summary>
     /// <param name="sender">事件來源。</param>
     /// <param name="e">事件參數。</param>
     private void OnCopyClick(object sender, RoutedEventArgs e)
@@ -94,12 +116,21 @@ public partial class ResultWindow : Window
             return;
         }
 
-        Clipboard.SetText(ResultText.Text);
-        _actionTaken = true;
-        Close();
+        try
+        {
+            Clipboard.SetText(ResultText.Text);
+            _actionTaken = true;
+            RestoreClipboardAfterDelay();
+            Close();
+        }
+        catch (COMException)
+        {
+            // 剪貼簿可能被其他程序鎖定；提示後留在視窗讓使用者再試或改用替換。
+            MessageBox.Show(this, "剪貼簿暫時無法寫入（可能被其他程式占用），請再試一次。", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
-    /// <summary>切回原視窗貼上新文字後關閉視窗。</summary>
+    /// <summary>切回原視窗貼上新文字後關閉視窗；失敗時先提示再關閉。</summary>
     /// <param name="sender">事件來源。</param>
     /// <param name="e">事件參數。</param>
     private async void OnReplaceClick(object sender, RoutedEventArgs e)
@@ -107,8 +138,39 @@ public partial class ResultWindow : Window
         CopyButton.IsEnabled = false;
         ReplaceButton.IsEnabled = false;
         _actionTaken = true;
-        await _focusRestorer.ReplaceSelectionAsync(_sourceWindow, ResultText.Text);
-        Close();
+        try
+        {
+            var replaced = await _focusRestorer.ReplaceSelectionAsync(_sourceWindow, ResultText.Text);
+            if (!replaced)
+            {
+                MessageBox.Show(this, "找不到原視窗，請改用複製。", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            // async void 的例外不允許逃逸；先提示失敗原因。
+            MessageBox.Show(this, $"替換失敗：{ex.Message}", "TextRefine", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            // 無論成敗，延遲還原使用者原剪貼簿（貼上的程式讀取後即還原），再關閉視窗。
+            RestoreClipboardAfterDelay();
+            Close();
+        }
+    }
+
+    /// <summary>延遲 200ms 後還原使用者原剪貼簿（此時使用者的複製／替換內容已被使用）；還原失敗靜默忽略。</summary>
+    private async void RestoreClipboardAfterDelay()
+    {
+        try
+        {
+            await Task.Delay(RestoreDelay).ConfigureAwait(true);
+            _capture.RestoreClipboard();
+        }
+        catch (Exception)
+        {
+            // 還原使用者剪貼簿失敗不影響已完成的複製／替換結果。
+        }
     }
 
     /// <summary>關閉視窗。</summary>
@@ -135,7 +197,14 @@ public partial class ResultWindow : Window
         base.OnClosing(e);
         if (!_actionTaken)
         {
-            _capture.RestoreClipboard();
+            try
+            {
+                _capture.RestoreClipboard();
+            }
+            catch (Exception)
+            {
+                // 關閉流程的還原可能因剪貼簿被其他程序鎖定而失敗，不得再丟例外而閃退。
+            }
         }
     }
 }

@@ -20,12 +20,16 @@ public sealed class AnthropicClient : ILlmService, IDisposable
     /// <summary>API 版本標頭。</summary>
     private const string ApiVersion = "2023-06-01";
 
+    /// <summary>跨實例共用的 HttpClient：每次轉換不再重建連線池；逾時由 per-request 的 CancellationTokenSource 控制。</summary>
+    private static readonly HttpClient SharedClient = new();
+
     private readonly AppConfig _config;
     private readonly HttpClient _client;
+    private readonly bool _ownsClient;
 
-    /// <summary>以設定建立服務；timeout 取自設定的逾時秒數。</summary>
+    /// <summary>以設定建立服務；使用共用的 HttpClient，timeout 取自設定的逾時秒數。</summary>
     /// <param name="config">應用設定（提供模型名稱與逾時秒數）。</param>
-    public AnthropicClient(AppConfig config) : this(config, new HttpClient())
+    public AnthropicClient(AppConfig config) : this(config, SharedClient)
     {
     }
 
@@ -36,6 +40,7 @@ public sealed class AnthropicClient : ILlmService, IDisposable
     {
         _config = config;
         _client = httpClient;
+        _ownsClient = !ReferenceEquals(httpClient, SharedClient);
     }
 
     /// <summary>執行轉換：金鑰未設定時直接回失敗且不送出 HTTP 請求。</summary>
@@ -82,11 +87,23 @@ public sealed class AnthropicClient : ILlmService, IDisposable
         {
             return new ConversionResult(false, string.Empty, "網路連線失敗");
         }
+        catch (JsonException)
+        {
+            return new ConversionResult(false, string.Empty, "回應格式錯誤");
+        }
+        catch (Exception ex)
+        {
+            // 常駐程式不允許例外逃逸而閃退；未知例外一律轉為失敗結果回報。
+            return new ConversionResult(false, string.Empty, $"轉換失敗：{ex.Message}");
+        }
     }
 
-    /// <summary>釋放 HttpClient 資源。</summary>
+    /// <summary>釋放資源；共用的 HttpClient 隨應用程式生命週期存在，不在此 Dispose（測試注入的 client 才由本類別釋放）。</summary>
     public void Dispose()
     {
-        _client.Dispose();
+        if (_ownsClient)
+        {
+            _client.Dispose();
+        }
     }
 }
