@@ -40,14 +40,17 @@ public sealed class PromptBuilderTests
         Assert.Contains("符合台灣慣用術語的繁體中文", prompt);
     }
 
-    /// <summary>Polish 模式的系統提示詞含依原文語言潤飾且不改變語意與長度的指示。</summary>
+    /// <summary>Polish 模式的系統提示詞為職場潤飾專家版，含潤飾與排版關鍵指示。</summary>
     [Fact]
-    public void BuildSystemPrompt_修飾模式含潤飾指示()
+    public void BuildSystemPrompt_修飾模式含職場潤飾與排版指示()
     {
         var prompt = PromptBuilder.BuildSystemPrompt(ConversionMode.Polish);
 
-        Assert.Contains("以使用者文字原本的語言潤飾", prompt);
-        Assert.Contains("語意與長度不得明顯改變", prompt);
+        Assert.Contains("企業行政與商務溝通顧問", prompt);
+        Assert.Contains("台灣職場常見的繁體中文", prompt);
+        Assert.Contains("智慧排版", prompt);
+        Assert.Contains("結論 → 說明 → 後續處理", prompt);
+        Assert.Contains("Outlook", prompt);
     }
 
     /// <summary>使用者原文只出現在 user 訊息，不插入系統提示詞。</summary>
