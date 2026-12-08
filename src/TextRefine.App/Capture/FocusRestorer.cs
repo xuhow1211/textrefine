@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 
+using Clipboard = System.Windows.Clipboard;
+
 namespace TextRefine.App.Capture;
 
 /// <summary>焦點還原服務：切回原前景視窗並以 Ctrl+V 貼上結果。</summary>

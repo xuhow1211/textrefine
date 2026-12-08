@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 
+using Clipboard = System.Windows.Clipboard;
+
 namespace TextRefine.App.Capture;
 
 /// <summary>選取文字擷取服務：記錄前景視窗、備份剪貼簿、模擬 Ctrl+C 取得反白文字，並可還原剪貼簿。</summary>
