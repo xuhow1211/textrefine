@@ -207,28 +207,61 @@ public sealed class CaptureService
     private void SendCopyShortcut() => NativeMethods.SendKeyCombination(VkControl, VkC);
 
     /// <summary>user32 GetForegroundWindow 與剪貼簿、SendInput 相關的 P/Invoke。</summary>
-    private static class NativeMethods
+    /// <remarks>宣告為 internal 供單元測試（InternalsVisibleTo）驗證 INPUT 結構的版面大小。</remarks>
+    internal static class NativeMethods
     {
-        /// <summary>INPUT 結構（鍵盤事件用）。</summary>
+        /// <summary>win32 INPUT 結構：聯合體須與原生版面完全一致（x64 上為 40 bytes），SendInput 以 cbSize 校驗。</summary>
         [StructLayout(LayoutKind.Sequential)]
-        public struct Input
+        internal struct Input
         {
             /// <summary>事件類型（INPUT_KEYBOARD = 1）。</summary>
             public uint Type;
 
-            /// <summary>鍵盤事件資料。</summary>
-            public KeyboardInput Keyboard;
+            /// <summary>聯合本體（滑鼠與鍵盤事件共用）。</summary>
+            public InputUnion U;
         }
 
-        /// <summary>KEYBDINPUT 結構。</summary>
+        /// <summary>win32 INPUT 聯合本體：滑鼠與鍵盤事件資料共用同一段記憶體。</summary>
+        /// <remarks>以 LayoutKind.Explicit 模擬 C 聯合；成員偏移 0，INPUT 的 8 bytes 對齊由整體版面自動補上。</remarks>
+        [StructLayout(LayoutKind.Explicit)]
+        internal struct InputUnion
+        {
+            /// <summary>鍵盤事件資料（KEYBDINPUT）。</summary>
+            [FieldOffset(0)]
+            public KeyboardInput Keyboard;
+
+            /// <summary>滑鼠事件資料（MOUSEINPUT）。</summary>
+            [FieldOffset(0)]
+            public MouseInput Mouse;
+        }
+
+        /// <summary>win32 KEYBDINPUT 結構（x64 上為 24 bytes）。</summary>
         [StructLayout(LayoutKind.Sequential)]
-        public struct KeyboardInput
+        internal struct KeyboardInput
         {
             /// <summary>虛擬鍵碼。</summary>
             public ushort Vk;
             /// <summary>掃描碼。</summary>
             public ushort Scan;
             /// <summary>旗標（按下為 0，放開為 KEYEVENTF_KEYUP = 2）。</summary>
+            public uint Flags;
+            /// <summary>時間戳（不使用）。</summary>
+            public uint Time;
+            /// <summary>附加資訊（不使用）。</summary>
+            public IntPtr ExtraInfo;
+        }
+
+        /// <summary>win32 MOUSEINPUT 結構（x64 上為 32 bytes；決定 INPUT 聯合體的最大成員）。</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct MouseInput
+        {
+            /// <summary>相對或絕對 X 座標（本工具僅模擬鍵盤，不使用）。</summary>
+            public int X;
+            /// <summary>相對或絕對 Y 座標（本工具僅模擬鍵盤，不使用）。</summary>
+            public int Y;
+            /// <summary>滾輪或 X 按鍵資料（不使用）。</summary>
+            public uint MouseData;
+            /// <summary>滑鼠事件旗標（不使用）。</summary>
             public uint Flags;
             /// <summary>時間戳（不使用）。</summary>
             public uint Time;
@@ -283,6 +316,11 @@ public sealed class CaptureService
         }
 
         /// <summary>以 SendInput 模擬「修飾鍵 + 主鍵」的按下與放開。</summary>
+        /// <remarks>
+        /// SendInput 的回傳值為實際成功注入的事件數；為 0 時通常是 cbSize 與 win32 的 sizeof(INPUT)
+        /// 不符而整批被拒收，少於輸入數則代表部分事件被系統或目標程式攔截。此處不拋例外，
+        /// 上層由剪貼簿（或貼上結果）自行判斷注入是否生效。
+        /// </remarks>
         /// <param name="modifierVk">修飾鍵虛擬鍵碼。</param>
         /// <param name="keyVk">主鍵虛擬鍵碼。</param>
         public static void SendKeyCombination(ushort modifierVk, ushort keyVk)
@@ -295,7 +333,9 @@ public sealed class CaptureService
                 CreateKeyInput(keyVk, keyUp),
                 CreateKeyInput(modifierVk, keyUp),
             };
-            _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+            // sent 為 0 或小於輸入數時代表注入失敗（見方法 remarks），此處不拋例外。
+            _ = sent != (uint)inputs.Length;
         }
 
         /// <summary>建立單一鍵盤事件輸入（補掃描碼，提高部分程式對注入鍵的接受度）。</summary>
@@ -305,11 +345,14 @@ public sealed class CaptureService
         private static Input CreateKeyInput(ushort vk, uint flags) => new()
         {
             Type = 1,
-            Keyboard = new KeyboardInput
+            U = new InputUnion
             {
-                Vk = vk,
-                Scan = GetScanCode(vk),
-                Flags = flags,
+                Keyboard = new KeyboardInput
+                {
+                    Vk = vk,
+                    Scan = GetScanCode(vk),
+                    Flags = flags,
+                },
             },
         };
     }
