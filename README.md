@@ -26,11 +26,17 @@ dotnet publish src/TextRefine.App -c Release -r win-x64 --self-contained
 
 ## 啟動與 API 金鑰
 
-程式從環境變數 `ANTHROPIC_API_KEY` 讀取金鑰（不寫入任何檔案）。建議以「帳密」中心（OpenBao + cred 工具）登錄並在啟動時注入：
+程式從環境變數 `ANTHROPIC_API_KEY` 讀取金鑰、`ANTHROPIC_BASE_URL` 決定 API 端點（未設定時用官方 `https://api.anthropic.com`；金鑰屬公司閘道時閘道網址必須一併設定）。
 
-1. 使用者在終端機登入帳密中心：`cred login`
-2. 登錄金鑰（依帳密 skill 的欄位指引，值不經對話）：`cred set anthropic-api-key`
-3. 以注入方式啟動：`cred exec -- env ANTHROPIC_API_KEY=<引用> 文字化後啟動 TextRefine.App.exe`
+建置完成後，以「帳密」中心（OpenBao + cred）注入啟動，金鑰不落地、不經對話：
+
+```
+bash scripts/start-textrefine.sh
+```
+
+腳本行為：從 OpenBao 項目 `anthropic-apikey` 注入金鑰（cred 預設變數 `CRED_ANTHROPIC_API_KEY`）；`ANTHROPIC_BASE_URL` 未設定時自動指向公司閘道。
+
+前置（僅首次）：到 https://console.anthropic.com 建立金鑰（或取得閘道金鑰），在輸入框執行 `! cred set anthropic-apikey <欄位>` 互動貼上。重開機後需先 `cred login`。
 
 未設金鑰時，熱鍵觸發會提示尚未設定，不會送出請求。
 
