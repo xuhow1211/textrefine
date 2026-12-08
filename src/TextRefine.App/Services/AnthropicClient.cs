@@ -11,8 +11,8 @@ namespace TextRefine.App.Services;
 /// <summary>以 Anthropic Messages API 呼叫 LLM 的服務；只負責 HTTP 與逾時，組 body 與解析回應交給 Core 純函式。</summary>
 public sealed class AnthropicClient : ILlmService, IDisposable
 {
-    /// <summary>Anthropic Messages API 端點。</summary>
-    private const string Endpoint = "https://api.anthropic.com/v1/messages";
+    /// <summary>預設 Anthropic Messages API 端點（環境變數 ANTHROPIC_BASE_URL 未設定時使用）。</summary>
+    private const string DefaultBaseUrl = "https://api.anthropic.com";
 
     /// <summary>單次回覆的輸出上限（tokens）。</summary>
     private const int MaxTokens = 2048;
@@ -60,7 +60,7 @@ public sealed class AnthropicClient : ILlmService, IDisposable
             using var timeoutTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutTokenSource.CancelAfter(TimeSpan.FromSeconds(_config.TimeoutSeconds));
 
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, Endpoint);
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, ResolveEndpoint());
             httpRequest.Headers.Add("x-api-key", apiKey);
             httpRequest.Headers.Add("anthropic-version", ApiVersion);
             var body = AnthropicMessages.BuildRequestBody(
@@ -96,6 +96,22 @@ public sealed class AnthropicClient : ILlmService, IDisposable
             // 常駐程式不允許例外逃逸而閃退；未知例外一律轉為失敗結果回報。
             return new ConversionResult(false, string.Empty, $"轉換失敗：{ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 解析 API 端點：環境變數 ANTHROPIC_BASE_URL 有值時（公司閘道等相容服務）以該網址
+    /// 加上 /v1/messages，否則用官方端點。網址結尾的連接埠與斜線差異在此統一。
+    /// </summary>
+    /// <returns>完整的 /v1/messages 端點網址。</returns>
+    private static string ResolveEndpoint()
+    {
+        var baseUrl = Environment.GetEnvironmentVariable("ANTHROPIC_BASE_URL");
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            baseUrl = DefaultBaseUrl;
+        }
+
+        return baseUrl.TrimEnd('/') + "/v1/messages";
     }
 
     /// <summary>釋放資源；共用的 HttpClient 隨應用程式生命週期存在，不在此 Dispose（測試注入的 client 才由本類別釋放）。</summary>
