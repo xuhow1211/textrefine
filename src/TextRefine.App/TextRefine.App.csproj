@@ -4,12 +4,18 @@
     <ProjectReference Include="..\TextRefine.Core\TextRefine.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 供測試專案驗證剪貼簿快照的內部方法。 -->
+    <InternalsVisibleTo Include="TextRefine.Core.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
 </Project>
