@@ -65,7 +65,7 @@ public sealed class CaptureService
     }
 
     /// <summary>
-    /// 備份目前剪貼簿的整份內容：以 DataObject 複製常用格式（文字、檔案清單、圖片）成記憶體快照，
+    /// 備份目前剪貼簿的整份內容：列舉來源的所有剪貼簿格式，逐格式複製成記憶體快照，
     /// 避免之後擷取或剪貼簿變動使原資料失效。剪貼簿被其他程序占用而取不到時記為無備份。
     /// </summary>
     private void BackupClipboardData()
@@ -73,17 +73,7 @@ public sealed class CaptureService
         try
         {
             var source = Clipboard.GetDataObject();
-            if (source is null)
-            {
-                _backupData = null;
-                return;
-            }
-
-            var backup = new DataObject();
-            CopyFormat(source, backup, DataFormats.UnicodeText);
-            CopyFormat(source, backup, DataFormats.FileDrop);
-            CopyFormat(source, backup, DataFormats.Bitmap);
-            _backupData = backup;
+            _backupData = source is null ? null : CreateSnapshot(source);
         }
         catch (COMException)
         {
@@ -91,15 +81,36 @@ public sealed class CaptureService
         }
     }
 
-    /// <summary>來源資料物件有指定格式時，複製其資料到備份物件。</summary>
+    /// <summary>列舉來源資料物件的所有格式，逐格式複製成新的備份物件（抽成方法供單元測試直接驗證保留行為）。</summary>
+    /// <param name="source">擷取前剪貼簿的資料物件。</param>
+    /// <returns>含全部可取得格式的備份資料物件。</returns>
+    internal static DataObject CreateSnapshot(IDataObject source)
+    {
+        var backup = new DataObject();
+        foreach (string format in source.GetFormats())
+        {
+            CopyFormat(source, backup, format);
+        }
+
+        return backup;
+    }
+
+    /// <summary>來源資料物件有指定格式時，複製其資料到備份物件；取不到資料的格式（如 delayed rendering）略過。</summary>
     /// <param name="source">擷取前剪貼簿的資料物件。</param>
     /// <param name="backup">要寫入的備份物件。</param>
     /// <param name="format">要複製的剪貼簿格式。</param>
     private static void CopyFormat(IDataObject source, DataObject backup, string format)
     {
-        if (source.GetDataPresent(format))
+        try
         {
-            backup.SetData(format, source.GetData(format));
+            if (source.GetDataPresent(format))
+            {
+                backup.SetData(format, source.GetData(format));
+            }
+        }
+        catch (COMException)
+        {
+            // delayed rendering 格式此時可能取不到資料（如來源程式已關閉），失敗就略過該格式。
         }
     }
 

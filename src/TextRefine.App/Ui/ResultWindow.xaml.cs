@@ -15,7 +15,7 @@ namespace TextRefine.App.Ui;
 /// <summary>結果彈窗：顯示原文與轉換結果，提供複製、替換原處、關閉三個動作。</summary>
 public partial class ResultWindow : Window
 {
-    /// <summary>複製／替換動作後、還原使用者原剪貼簿前的延遲（讓貼上的程式先讀到內容）。</summary>
+    /// <summary>替換動作後、還原使用者原剪貼簿前的延遲（讓貼上的程式先讀到內容）。</summary>
     private static readonly TimeSpan RestoreDelay = TimeSpan.FromMilliseconds(200);
 
     private readonly CaptureService _capture;
@@ -106,7 +106,7 @@ public partial class ResultWindow : Window
         }
     }
 
-    /// <summary>複製結果到剪貼簿後關閉視窗，隨後延遲還原使用者原剪貼簿。</summary>
+    /// <summary>複製結果到剪貼簿後關閉視窗。複製的產出就是剪貼簿內容，故不還原原剪貼簿。</summary>
     /// <param name="sender">事件來源。</param>
     /// <param name="e">事件參數。</param>
     private void OnCopyClick(object sender, RoutedEventArgs e)
@@ -119,8 +119,8 @@ public partial class ResultWindow : Window
         try
         {
             Clipboard.SetText(ResultText.Text);
+            // 記為已動作：複製的產出即剪貼簿內容，關閉時不可再把剪貼簿蓋回擷取前原內容。
             _actionTaken = true;
-            RestoreClipboardAfterDelay();
             Close();
         }
         catch (COMException)
@@ -159,7 +159,7 @@ public partial class ResultWindow : Window
         }
     }
 
-    /// <summary>延遲 200ms 後還原使用者原剪貼簿（此時使用者的複製／替換內容已被使用）；還原失敗靜默忽略。</summary>
+    /// <summary>延遲 200ms 後還原使用者原剪貼簿（替換流程使用；此時貼上的內容已被原視窗使用）；還原失敗靜默忽略。</summary>
     private async void RestoreClipboardAfterDelay()
     {
         try
